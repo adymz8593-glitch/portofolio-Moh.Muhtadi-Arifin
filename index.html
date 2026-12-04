@@ -2759,53 +2759,121 @@
             let currentTrackIdx = 0;
             let isPlaying = false;
             let githubFileMap = null;
-            let fallbackAttemptStage = 0;
+            let activePlayToken = 0;
             htmlAudio.loop = false;
             htmlAudio.volume = parseFloat(playlistVolumeSlider.value);
 
-            function normalizeTrackKey(str) {
+            function stripArabicDiacriticsAndPunct(str) {
                 return (str || "")
+                    .normalize("NFKC")
                     .toLowerCase()
                     .replace(/\.mp3$/i, "")
-                    .replace(/[^a-z0-9\u0600-\u06ff]+/g, " ")
+                    .replace(/[\u064b-\u065f\u0670\u0640]/g, "")
+                    .replace(/[؟?~+()\[\]{}.,'"!@#$%^&*_=|/\\:-]+/g, " ")
+                    .replace(/\s+/g, " ")
                     .trim();
+            }
+
+            function latinKeywordsOf(str) {
+                const asciiMatches = (str || "")
+                    .normalize("NFKC")
+                    .toLowerCase()
+                    .replace(/\.mp3$/i, "")
+                    .match(/[a-z0-9]+/g);
+                if (!asciiMatches) return [];
+                const stopWords = new Set(["lyrics", "arabic", "latin", "terjemahan", "dan", "serta", "lirik", "lagu", "official", "audio", "video", "speed", "up", "eff", "mp3"]);
+                return asciiMatches.filter(w => w.length >= 2 && !stopWords.has(w));
             }
 
             async function ensureGithubFileMap() {
                 if (githubFileMap) return githubFileMap;
-                const host = window.location.hostname || "";
-                if (!host.endsWith(".vercel.app") && !host.endsWith(".github.io")) {
-                    return null;
-                }
                 try {
                     const apiUrl = "https://api.github.com/repos/adymz8593-glitch/portofolio-Moh.Muhtadi-Arifin/contents/";
-                    const res = await fetch(apiUrl);
+                    const res = await fetch(apiUrl, { cache: "no-store" });
                     if (!res.ok) return null;
                     const items = await res.json();
-                    const map = new Map();
+                    const entries = [];
                     if (Array.isArray(items)) {
                         items.forEach(item => {
                             if (item && item.name && item.name.toLowerCase().endsWith(".mp3")) {
-                                map.set(normalizeTrackKey(item.name), item.name);
+                                entries.push({
+                                    name: item.name,
+                                    norm: stripArabicDiacriticsAndPunct(item.name),
+                                    words: latinKeywordsOf(item.name)
+                                });
                             }
                         });
                     }
-                    githubFileMap = map;
+                    githubFileMap = entries;
                     return githubFileMap;
                 } catch (_) {
                     return null;
                 }
             }
 
-            function getCandidateSources(track) {
-                const rawName = track.file;
-                const candidates = [
-                    encodeURIComponent(rawName),
-                    encodeURI(rawName.replace(/\s+/g, " ")),
-                    encodeURI(rawName.replace(/\s+/g, " ").trim()),
-                    rawName
-                ];
-                return Array.from(new Set(candidates));
+            function findBestMatchingRepoFile(track, entries) {
+                if (!Array.isArray(entries) || entries.length === 0) return null;
+                const titleNorm = stripArabicDiacriticsAndPunct(track.title);
+                const fileNorm = stripArabicDiacriticsAndPunct(track.file);
+                const trackWords = latinKeywordsOf(`${track.title} ${track.artist} ${track.file}`);
+
+                // 1. Cocokkan nama file persis atau ter-normalisasi penuh
+                let exact = entries.find(e => e.name === track.file || e.norm === fileNorm);
+                if (exact) return exact.name;
+
+                // 2. Cocokkan berdasarkan judul lagu (Latin maupun Arab)
+                if (titleNorm) {
+                    const byTitle = entries.find(e => e.norm.includes(titleNorm) || titleNorm.includes(e.norm.split(" ")[0] || ""));
+                    if (byTitle && titleNorm.length >= 3) {
+                        const firstWord = titleNorm.split(" ")[0];
+                        if (firstWord && eMatchesWord(byTitle.norm, firstWord)) return byTitle.name;
+                    }
+                }
+
+                // 3. Cocokkan berdasarkan kata kunci Latin utama (misal: ayishne, aktar, gheyabo, seket, wana, maak)
+                if (trackWords.length > 0) {
+                    let bestScore = 0;
+                    let bestEntry = null;
+                    for (const entry of entries) {
+                        let score = 0;
+                        for (const kw of trackWords) {
+                            if (entry.norm.includes(kw) || entry.words.includes(kw)) {
+                                score += kw.length >= 5 ? 2 : 1;
+                            }
+                        }
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestEntry = entry;
+                        }
+                    }
+                    if (bestEntry && bestScore >= 1) {
+                        return bestEntry.name;
+                    }
+                }
+
+                return null;
+            }
+
+            function eMatchesWord(normStr, word) {
+                return new RegExp(`(^|\\s)${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(normStr);
+            }
+
+            function getCandidateSources(track, repoMatchedName) {
+                const rawList = [];
+                if (repoMatchedName) {
+                    rawList.push(repoMatchedName);
+                }
+                rawList.push(track.file);
+                rawList.push(track.file.replace(/\s+/g, " ").trim());
+
+                const urls = [];
+                for (const name of rawList) {
+                    if (!name) continue;
+                    urls.push(encodeURIComponent(name));
+                    urls.push(encodeURI(name));
+                    urls.push(name);
+                }
+                return Array.from(new Set(urls));
             }
 
             function formatTime(seconds) {
@@ -2815,32 +2883,24 @@
                 return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
             }
 
-            htmlAudio.addEventListener("error", async () => {
+            htmlAudio.addEventListener("timeupdate", () => {
+                if (!Number.isFinite(htmlAudio.duration) || htmlAudio.duration <= 0) return;
+                const pct = (htmlAudio.currentTime / htmlAudio.duration) * 100;
+                playlistSeekSlider.value = String(pct);
+                trackCurrentTime.textContent = formatTime(htmlAudio.currentTime);
+                trackTotalTime.textContent = formatTime(htmlAudio.duration);
+            });
+
+            htmlAudio.addEventListener("loadedmetadata", () => {
+                if (Number.isFinite(htmlAudio.duration) && htmlAudio.duration > 0) {
+                    trackTotalTime.textContent = formatTime(htmlAudio.duration);
+                }
+            });
+
+            htmlAudio.addEventListener("ended", () => {
                 const album = albums[currentAlbumIdx];
-                const track = album.tracks[currentTrackIdx];
-                const candidates = getCandidateSources(track);
-
-                fallbackAttemptStage++;
-                if (fallbackAttemptStage < candidates.length) {
-                    htmlAudio.src = candidates[fallbackAttemptStage];
-                    htmlAudio.play().catch(() => {});
-                    return;
-                }
-
-                const map = await ensureGithubFileMap();
-                if (map && fallbackAttemptStage === candidates.length) {
-                    const matchedName = map.get(normalizeTrackKey(track.title)) || map.get(normalizeTrackKey(track.file));
-                    if (matchedName) {
-                        htmlAudio.src = encodeURIComponent(matchedName);
-                        htmlAudio.play().catch(() => {});
-                        return;
-                    }
-                }
-
-                isPlaying = false;
-                audioModeLabel.textContent = "Lagu gagal diputar (cek nama file di GitHub)";
-                playlistNowPlaying.textContent = `Gagal memuat: ${track.title} — ${track.artist}`;
-                updatePlaylistUI();
+                const nextIdx = (currentTrackIdx + 1) % album.tracks.length;
+                playTrack(nextIdx);
             });
 
             playlistSeekSlider.addEventListener("input", () => {
@@ -2907,35 +2967,104 @@
             }
 
             function stopAllPlayback() {
+                activePlayToken++;
                 htmlAudio.pause();
                 isPlaying = false;
                 updatePlaylistUI();
             }
 
-            function playTrack(trackIndex) {
+            function tryPlayUrlWithTimeout(url, token) {
+                return new Promise((resolve) => {
+                    if (token !== activePlayToken) return resolve(false);
+                    let settled = false;
+
+                    const cleanup = () => {
+                        htmlAudio.removeEventListener("canplay", onCanPlay);
+                        htmlAudio.removeEventListener("playing", onPlaying);
+                        htmlAudio.removeEventListener("error", onError);
+                        clearTimeout(timer);
+                    };
+
+                    const finish = (ok) => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(ok);
+                    };
+
+                    const onCanPlay = () => {
+                        if (token !== activePlayToken) return finish(false);
+                        htmlAudio.play()
+                            .then(() => finish(true))
+                            .catch(() => {});
+                    };
+
+                    const onPlaying = () => {
+                        if (token !== activePlayToken) return finish(false);
+                        finish(true);
+                    };
+
+                    const onError = () => {
+                        finish(false);
+                    };
+
+                    const timer = setTimeout(() => {
+                        finish(!htmlAudio.paused && !htmlAudio.error && htmlAudio.readyState >= 2);
+                    }, 3500);
+
+                    htmlAudio.addEventListener("canplay", onCanPlay, { once: true });
+                    htmlAudio.addEventListener("playing", onPlaying, { once: true });
+                    htmlAudio.addEventListener("error", onError, { once: true });
+
+                    htmlAudio.pause();
+                    htmlAudio.removeAttribute("src");
+                    htmlAudio.src = url;
+                    htmlAudio.load();
+                    htmlAudio.play()
+                        .then(() => {
+                            if (htmlAudio.readyState >= 2) finish(true);
+                        })
+                        .catch(() => {});
+                });
+            }
+
+            async function playTrack(trackIndex) {
+                const myToken = ++activePlayToken;
                 htmlAudio.pause();
                 currentTrackIdx = trackIndex;
-                fallbackAttemptStage = 0;
                 const album = albums[currentAlbumIdx];
                 const track = album.tracks[currentTrackIdx];
-                const candidates = getCandidateSources(track);
 
                 playlistSeekSlider.value = "0";
                 trackCurrentTime.textContent = "00:00";
                 trackTotalTime.textContent = "00:00";
+                isPlaying = false;
+                audioModeLabel.textContent = "Memuat audio...";
+                playlistNowPlaying.textContent = `Memuat: ${track.title} — ${track.artist}`;
+                updatePlaylistUI();
 
-                htmlAudio.src = candidates[0];
-                htmlAudio.volume = parseFloat(playlistVolumeSlider.value);
+                const repoEntries = await ensureGithubFileMap();
+                if (myToken !== activePlayToken) return;
 
-                htmlAudio.play()
-                    .then(() => {
+                const matchedRepoFile = findBestMatchingRepoFile(track, repoEntries);
+                const candidates = getCandidateSources(track, matchedRepoFile);
+
+                for (const candidateUrl of candidates) {
+                    if (myToken !== activePlayToken) return;
+                    const playedOk = await tryPlayUrlWithTimeout(candidateUrl, myToken);
+                    if (myToken !== activePlayToken) return;
+                    if (playedOk) {
                         isPlaying = true;
                         audioModeLabel.textContent = `${track.artist} • ${album.name}`;
                         updatePlaylistUI();
-                    })
-                    .catch(() => {
-                        // Biarkan event 'error' menangani percobaan fallback berikutnya
-                    });
+                        return;
+                    }
+                }
+
+                isPlaying = false;
+                audioModeLabel.textContent = "Lagu gagal diputar (cek nama file di GitHub)";
+                playlistNowPlaying.textContent = `Gagal memuat: ${track.title} — ${track.artist}`;
+                updatePlaylistUI();
             }
 
             function openPlaylistModal() {
