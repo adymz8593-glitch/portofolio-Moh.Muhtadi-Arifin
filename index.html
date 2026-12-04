@@ -1827,7 +1827,7 @@
     <header class="navbar">
         <div class="nav-container">
             <a href="#beranda" class="brand-logo">
-                <span class="brand-mark">MMA</span>
+                <span class="brand-mark">MA.</span>
                 <span class="brand-name">Moh Muhtadi <span>Arifin</span></span>
             </a>
 
@@ -2758,8 +2758,55 @@
             let currentAlbumIdx = 0;
             let currentTrackIdx = 0;
             let isPlaying = false;
+            let githubFileMap = null;
+            let fallbackAttemptStage = 0;
             htmlAudio.loop = false;
             htmlAudio.volume = parseFloat(playlistVolumeSlider.value);
+
+            function normalizeTrackKey(str) {
+                return (str || "")
+                    .toLowerCase()
+                    .replace(/\.mp3$/i, "")
+                    .replace(/[^a-z0-9\u0600-\u06ff]+/g, " ")
+                    .trim();
+            }
+
+            async function ensureGithubFileMap() {
+                if (githubFileMap) return githubFileMap;
+                const host = window.location.hostname || "";
+                if (!host.endsWith(".vercel.app") && !host.endsWith(".github.io")) {
+                    return null;
+                }
+                try {
+                    const apiUrl = "https://api.github.com/repos/adymz8593-glitch/portofolio-Moh.Muhtadi-Arifin/contents/";
+                    const res = await fetch(apiUrl);
+                    if (!res.ok) return null;
+                    const items = await res.json();
+                    const map = new Map();
+                    if (Array.isArray(items)) {
+                        items.forEach(item => {
+                            if (item && item.name && item.name.toLowerCase().endsWith(".mp3")) {
+                                map.set(normalizeTrackKey(item.name), item.name);
+                            }
+                        });
+                    }
+                    githubFileMap = map;
+                    return githubFileMap;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            function getCandidateSources(track) {
+                const rawName = track.file;
+                const candidates = [
+                    encodeURIComponent(rawName),
+                    encodeURI(rawName.replace(/\s+/g, " ")),
+                    encodeURI(rawName.replace(/\s+/g, " ").trim()),
+                    rawName
+                ];
+                return Array.from(new Set(candidates));
+            }
 
             function formatTime(seconds) {
                 if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
@@ -2768,31 +2815,31 @@
                 return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
             }
 
-            htmlAudio.addEventListener("loadedmetadata", () => {
-                trackTotalTime.textContent = formatTime(htmlAudio.duration);
-            });
-
-            htmlAudio.addEventListener("timeupdate", () => {
-                if (Number.isFinite(htmlAudio.duration) && htmlAudio.duration > 0) {
-                    const pct = (htmlAudio.currentTime / htmlAudio.duration) * 100;
-                    playlistSeekSlider.value = String(pct);
-                    trackCurrentTime.textContent = formatTime(htmlAudio.currentTime);
-                    trackTotalTime.textContent = formatTime(htmlAudio.duration);
-                }
-            });
-
-            htmlAudio.addEventListener("ended", () => {
-                const currentAlbum = albums[currentAlbumIdx];
-                const nextIdx = (currentTrackIdx + 1) % currentAlbum.tracks.length;
-                playTrack(nextIdx);
-            });
-
-            htmlAudio.addEventListener("error", () => {
+            htmlAudio.addEventListener("error", async () => {
                 const album = albums[currentAlbumIdx];
                 const track = album.tracks[currentTrackIdx];
+                const candidates = getCandidateSources(track);
+
+                fallbackAttemptStage++;
+                if (fallbackAttemptStage < candidates.length) {
+                    htmlAudio.src = candidates[fallbackAttemptStage];
+                    htmlAudio.play().catch(() => {});
+                    return;
+                }
+
+                const map = await ensureGithubFileMap();
+                if (map && fallbackAttemptStage === candidates.length) {
+                    const matchedName = map.get(normalizeTrackKey(track.title)) || map.get(normalizeTrackKey(track.file));
+                    if (matchedName) {
+                        htmlAudio.src = encodeURIComponent(matchedName);
+                        htmlAudio.play().catch(() => {});
+                        return;
+                    }
+                }
+
                 isPlaying = false;
-                audioModeLabel.textContent = "File MP3 belum terbaca (buka lewat Live Server)";
-                playlistNowPlaying.textContent = `Pastikan file MP3 ada di folder proyek: ${track.title}`;
+                audioModeLabel.textContent = "Lagu gagal diputar (cek nama file di GitHub)";
+                playlistNowPlaying.textContent = `Gagal memuat: ${track.title} — ${track.artist}`;
                 updatePlaylistUI();
             });
 
@@ -2868,15 +2915,16 @@
             function playTrack(trackIndex) {
                 htmlAudio.pause();
                 currentTrackIdx = trackIndex;
+                fallbackAttemptStage = 0;
                 const album = albums[currentAlbumIdx];
                 const track = album.tracks[currentTrackIdx];
-                const encodedSrc = encodeURIComponent(track.file);
+                const candidates = getCandidateSources(track);
 
                 playlistSeekSlider.value = "0";
                 trackCurrentTime.textContent = "00:00";
                 trackTotalTime.textContent = "00:00";
 
-                htmlAudio.src = encodedSrc;
+                htmlAudio.src = candidates[0];
                 htmlAudio.volume = parseFloat(playlistVolumeSlider.value);
 
                 htmlAudio.play()
@@ -2886,9 +2934,7 @@
                         updatePlaylistUI();
                     })
                     .catch(() => {
-                        isPlaying = false;
-                        audioModeLabel.textContent = "File MP3 belum terbaca (buka lewat Live Server)";
-                        updatePlaylistUI();
+                        // Biarkan event 'error' menangani percobaan fallback berikutnya
                     });
             }
 
