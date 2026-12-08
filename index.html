@@ -568,7 +568,7 @@
             color: var(--text-secondary);
             font-size: 1.03rem;
             max-width: 600px;
-            margin-bottom: 32px;
+            margin-bottom: 20px;
         }
 
         .hero-actions {
@@ -616,9 +616,10 @@
             transform: translateY(-3px);
         }
 
-        /* Kartu Kutipan Refleksi Diri di Beranda */
+        /* Kartu Kutipan Refleksi Diri di Beranda (Dipindah ke Atas Tombol Aksi) */
         .hero-quote-card {
-            margin-top: 26px;
+            margin-top: 0;
+            margin-bottom: 24px;
             max-width: 600px;
             padding: 16px 20px;
             border-radius: 16px;
@@ -1967,16 +1968,7 @@
                             Pengembang perangkat lunak, game, dan teknisi multidisiplin asal Sumenep yang memadukan pemrograman sistem, aplikasi &amp; game (C, C++, C#, Unity, Dart/Flutter), Python untuk Image Processing &amp; otomasi, rekayasa Internet of Things &amp; instalasi kelistrikan, keamanan siber, hingga visualisasi aset 3D Blender.
                         </p>
 
-                        <div class="hero-actions">
-                            <a href="#proyek" class="btn btn-primary">
-                                <span>Lihat Proyek</span>
-                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-                            </a>
-                            <a href="#kontak" class="btn btn-secondary">
-                                <span>Hubungi Saya</span>
-                            </a>
-                        </div>
-
+                        <!-- Personal Note dipindahkan ke atas tombol aksi -->
                         <blockquote class="hero-quote-card" aria-label="Kutipan Pribadi">
                             <div class="hero-quote-header">
                                 <span>✦</span>
@@ -1987,6 +1979,16 @@
                                 <span class="hero-quote-second">Bukan benar-benar ikhlas, hanya saja sudah terlalu lelah untuk memaksa”</span>
                             </p>
                         </blockquote>
+
+                        <div class="hero-actions">
+                            <a href="#proyek" class="btn btn-primary">
+                                <span>Lihat Proyek</span>
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                            </a>
+                            <a href="#kontak" class="btn btn-secondary">
+                                <span>Hubungi Saya</span>
+                            </a>
+                        </div>
                     </div>
 
                     <!-- Kolom Kanan: Bingkai Foto Mengambang + Playlist Lagu Interaktif -->
